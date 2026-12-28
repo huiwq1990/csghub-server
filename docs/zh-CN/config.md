@@ -26,6 +26,7 @@
 | STARHUB_SERVER_S3_ACCESS_KEY_SECRET | none | S3 存储的 Access key Secret |
 | STARHUB_SERVER_S3_REGION | none | S3 存储的 region |
 | STARHUB_SERVER_S3_ENDPOINT | none | S3 存储的地址 |
+| STARHUB_SERVER_S3_PUBLIC_DOWNLOAD_ENDPOINT | none | CE 可选的 HTTPS 域名，仅用于对外签发模型 LFS 下载链接。需配置 S3 区域。留空或请求携带 `X-OPENCSG-S3-Internal: true` 时使用主地址。 |
 | STARHUB_SERVER_S3_BUCKET | none | S3 存储的 bucket |
 | STARHUB_SERVER_SENSITIVE_CHECK_ENABLE | false | 是否开启文本审核(目前只支持阿里云内容审核服务)|
 | STARHUB_SERVER_SENSITIVE_CHECK_ACCESS_KEY_ID | none | 阿里云内容审核的 Access key ID |

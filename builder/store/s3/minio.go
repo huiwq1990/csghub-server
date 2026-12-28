@@ -39,25 +39,30 @@ var bucketLookupMapping = map[string]minio.BucketLookupType{
 	"path": minio.BucketLookupPath,
 }
 
-func NewMinioCore(cfg *config.Config) (Core, error) {
-	var bucketLookupType minio.BucketLookupType
-	if val, ok := bucketLookupMapping[cfg.S3.BucketLookup]; ok {
-		bucketLookupType = val
-	} else {
+func clientOptions(cfg *config.Config) *minio.Options {
+	bucketLookupType, ok := bucketLookupMapping[cfg.S3.BucketLookup]
+	if !ok {
 		bucketLookupType = minio.BucketLookupAuto
 	}
-	core, err := minio.NewCore(cfg.S3.Endpoint, &minio.Options{
+	return &minio.Options{
 		Creds:        credentials.NewStaticV4(cfg.S3.AccessKeyID, cfg.S3.AccessKeySecret, ""),
 		Secure:       cfg.S3.EnableSSL,
 		BucketLookup: bucketLookupType,
 		Region:       cfg.S3.Region,
-	})
+	}
+}
+
+func NewMinioCore(cfg *config.Config) (Core, error) {
+	core, err := minio.NewCore(cfg.S3.Endpoint, clientOptions(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("failed to init s3 core, error:%w", err)
 	}
 
 	return core, nil
 }
+
+// GetObjectSigner exposes only the MinIO operation needed to sign a download.
+type GetObjectSigner func(context.Context, string, string, time.Duration, url.Values) (*url.URL, error)
 
 type MinioClient interface {
 	PresignedGetObject(ctx context.Context, bucketName, objectName string, expires time.Duration, reqParams url.Values) (*url.URL, error)

@@ -32,17 +32,18 @@ import (
 )
 
 type gitHTTPComponentImpl struct {
-	gitServer          gitserver.GitServer
-	config             *config.Config
-	s3Client           s3.Client
-	s3Core             s3.Core
-	lfsMetaObjectStore database.LfsMetaObjectStore
-	lfsLockStore       database.LfsLockStore
-	repoStore          database.RepoStore
-	userStore          database.UserStore
-	repoComponent      RepoComponent
-	mirrorStore        database.MirrorStore
-	xnetClient         rpc.XnetSvcClient
+	gitServer            gitserver.GitServer
+	config               *config.Config
+	s3Client             s3.Client
+	publicDownloadSigner s3.GetObjectSigner
+	s3Core               s3.Core
+	lfsMetaObjectStore   database.LfsMetaObjectStore
+	lfsLockStore         database.LfsLockStore
+	repoStore            database.RepoStore
+	userStore            database.UserStore
+	repoComponent        RepoComponent
+	mirrorStore          database.MirrorStore
+	xnetClient           rpc.XnetSvcClient
 }
 
 type GitHTTPComponent interface {
@@ -223,20 +224,13 @@ func (c *gitHTTPComponentImpl) lfsBatchDownloadInfo(ctx context.Context, req typ
 		var url *url.URL
 		if repo.XnetEnabled {
 			url, err = c.xnetClient.PresignedGetObject(ctx, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				objs = append(objs, &types.ObjectResponse{
-					Error: &types.ObjectError{},
-				})
-				continue
-			}
 		} else {
-			url, err = c.s3Client.PresignedGetObject(ctx, c.config.S3.Bucket, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				objs = append(objs, &types.ObjectResponse{
-					Error: &types.ObjectError{},
-				})
-				continue
-			}
+			sign := downloadSigner(ctx, req.RepoType, c.s3Client, c.publicDownloadSigner)
+			url, err = sign(ctx, c.config.S3.Bucket, objectKey, types.OssFileExpire, reqParams)
+		}
+		if err != nil {
+			objs = append(objs, &types.ObjectResponse{Error: &types.ObjectError{}})
+			continue
 		}
 		resp.Actions["download"] = &types.Link{Href: url.String(), Header: map[string]any{}}
 		objs = append(objs, resp)
@@ -738,16 +732,8 @@ func (c *gitHTTPComponentImpl) LfsDownload(ctx context.Context, req types.Downlo
 	}
 	objectKey := common.BuildLfsPath(repo.ID, pointer.Oid, repo.Migrated)
 
-	reqParams := make(url.Values)
-	if req.SaveAs != "" {
-		// allow rename when download through content-disposition header
-		reqParams.Set("response-content-disposition", fmt.Sprintf("attachment;filename=%s", req.SaveAs))
-	}
-	signedUrl, err := c.s3Client.PresignedGetObject(ctx, c.config.S3.Bucket, objectKey, types.OssFileExpire, reqParams)
-	if err != nil {
-		return nil, err
-	}
-	return signedUrl, nil
+	sign := downloadSigner(ctx, req.RepoType, c.s3Client, c.publicDownloadSigner)
+	return sign(ctx, c.config.S3.Bucket, objectKey, types.OssFileExpire, downloadParams(req.SaveAs))
 }
 
 // objectStoreUploadHeaders keeps platform credentials out of presigned S3

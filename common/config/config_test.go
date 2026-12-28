@@ -29,6 +29,8 @@ func TestConfig_loadConfig(t *testing.T) {
 		SetConfigFile("")
 		t.Setenv("STARHUB_SERVER_INSTANCE_ID", "foo")
 		t.Setenv("STARHUB_SERVER_SERVER_PORT", "6789")
+		t.Setenv("STARHUB_SERVER_S3_ENDPOINT", "internal.example.invalid")
+		t.Setenv("STARHUB_SERVER_S3_PUBLIC_DOWNLOAD_ENDPOINT", "https://public.example.invalid")
 		t.Setenv("STARHUB_SERVER_POSTHOG_ENABLED", "true")
 		t.Setenv("STARHUB_SERVER_POSTHOG_PROJECT_TOKEN", "phc_test")
 		t.Setenv("STARHUB_SERVER_POSTHOG_API_HOST", "https://example.posthog.test")
@@ -38,6 +40,8 @@ func TestConfig_loadConfig(t *testing.T) {
 
 		require.Equal(t, "foo", cfg.InstanceID)
 		require.Equal(t, 6789, cfg.APIServer.Port)
+		require.Equal(t, "internal.example.invalid", cfg.S3.Endpoint)
+		require.Equal(t, "https://public.example.invalid", cfg.S3.PublicDownloadEndpoint)
 		require.True(t, cfg.PostHog.Enabled)
 		require.Equal(t, "phc_test", cfg.PostHog.ProjectToken)
 		require.Equal(t, "https://example.posthog.test", cfg.PostHog.APIHost)

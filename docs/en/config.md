@@ -26,6 +26,7 @@
 | STARHUB_SERVER_S3_ACCESS_KEY_SECRET | none | S3 storage Access key Secret |
 | STARHUB_SERVER_S3_REGION | none | S3 storage region |
 | STARHUB_SERVER_S3_ENDPOINT | none | S3 storage address |
+| STARHUB_SERVER_S3_PUBLIC_DOWNLOAD_ENDPOINT | none | Optional HTTPS host for external model LFS download signatures in CE. Requires an S3 region. An empty value or a request with `X-OPENCSG-S3-Internal: true` selects the primary endpoint. |
 | STARHUB_SERVER_S3_BUCKET | none | S3 storage bucket |
 | STARHUB_SERVER_SENSITIVE_CHECK_ENABLE | false | Whether to enable text review (currently only supports Alibaba Cloud content review service) |
 | STARHUB_SERVER_SENSITIVE_CHECK_ACCESS_KEY_ID | none | Alibaba Cloud content review Access key ID |

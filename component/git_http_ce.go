@@ -37,9 +37,11 @@ func NewGitHTTPComponentImpl(config *config.Config) (GitHTTPComponent, error) {
 	c.lfsLockStore = database.NewLfsLockStore()
 	c.userStore = database.NewUserStore()
 	c.mirrorStore = database.NewMirrorStore()
-	c.repoComponent, err = NewRepoComponentImpl(config)
+	repo, err := NewRepoComponentImpl(config)
 	if err != nil {
 		return nil, err
 	}
+	c.repoComponent = repo
+	c.publicDownloadSigner = repo.publicDownloadSigner
 	return c, nil
 }

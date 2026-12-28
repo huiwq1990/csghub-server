@@ -79,6 +79,10 @@ func NewRepoComponent(config *config.Config) (RepoComponent, error) {
 		slog.Error(newError.Error())
 		return nil, newError
 	}
+	c.publicDownloadSigner, err = s3.NewPublicDownloadSigner(config)
+	if err != nil {
+		return nil, fmt.Errorf("initialize model download signer: %w", err)
+	}
 	c.repositoryPackageSyncer = newRepositoryPackageSyncer(config, c.repoStore, c.git, c.s3Client, database.NewAgentTemplateStore())
 	c.lfsBucket = config.S3.Bucket
 	c.userSvcClient = rpc.NewUserSvcHttpClient(fmt.Sprintf("%s:%d", config.User.Host, config.User.Port),

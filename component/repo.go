@@ -78,6 +78,7 @@ type repoComponentImpl struct {
 	mirrorStore                    database.MirrorStore
 	git                            gitserver.GitServer
 	s3Client                       s3.Client
+	publicDownloadSigner           s3.GetObjectSigner
 	repositoryPackageSyncer        *repositoryPackageSyncer
 	userSvcClient                  rpc.UserSvcClient
 	lfsBucket                      string
@@ -1437,12 +1438,40 @@ func (c *repoComponentImpl) FileRaw(ctx context.Context, req *types.GetFileReq) 
 	return raw, nil
 }
 
+// Only external model GETs use the optional public signer. The header is set
+// on the request context by XOpenCSGHeader for callers on the private network.
+func downloadSigner(ctx context.Context, repoType types.RepositoryType, primary s3.Client, public s3.GetObjectSigner) s3.GetObjectSigner {
+	if public != nil && repoType == types.ModelRepo && ctx.Value("X-OPENCSG-S3-Internal") != true {
+		return public
+	}
+	return primary.PresignedGetObject
+}
+
+func downloadParams(saveAs string) url.Values {
+	params := make(url.Values)
+	if saveAs != "" {
+		params.Set("response-content-disposition", "attachment;filename="+saveAs)
+	}
+	return params
+}
+
+func (c *repoComponentImpl) lfsDownloadURL(ctx context.Context, req *types.GetFileReq, repo *database.Repository, objectKey string) (string, error) {
+	params := downloadParams(req.SaveAs)
+	var signed *url.URL
+	var err error
+	if repo.XnetEnabled {
+		signed, err = c.xnetClient.PresignedGetObject(ctx, objectKey, types.OssFileExpire, params)
+	} else {
+		sign := downloadSigner(ctx, req.RepoType, c.s3Client, c.publicDownloadSigner)
+		signed, err = sign(ctx, c.lfsBucket, objectKey, types.OssFileExpire, params)
+	}
+	if err != nil {
+		return "", err
+	}
+	return signed.String(), nil
+}
+
 func (c *repoComponentImpl) DownloadFile(ctx context.Context, req *types.GetFileReq, _ string) (io.ReadCloser, int64, string, error) {
-	var (
-		reader      io.ReadCloser
-		downloadUrl string
-		size        int64
-	)
 	repo, err := c.repoStore.FindByPath(ctx, req.RepoType, req.Namespace, req.Name)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("failed to find repo, error: %w", err)
@@ -1464,25 +1493,8 @@ func (c *repoComponentImpl) DownloadFile(ctx context.Context, req *types.GetFile
 	}
 	if req.Lfs {
 		objectKey := common.BuildLfsPath(repo.ID, strings.ReplaceAll(req.Path, "/", ""), repo.Migrated)
-		reqParams := make(url.Values)
-		if req.SaveAs != "" {
-			// allow rename when download through content-disposition header
-			reqParams.Set("response-content-disposition", fmt.Sprintf("attachment;filename=%s", req.SaveAs))
-		}
-		if repo.XnetEnabled {
-			signedUrl, err := c.xnetClient.PresignedGetObject(ctx, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				return nil, 0, downloadUrl, err
-			}
-			downloadUrl = signedUrl.String()
-		} else {
-			signedUrl, err := c.s3Client.PresignedGetObject(ctx, c.lfsBucket, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				return nil, 0, downloadUrl, err
-			}
-			downloadUrl = signedUrl.String()
-		}
-		return nil, 0, downloadUrl, nil
+		downloadURL, err := c.lfsDownloadURL(ctx, req, repo, objectKey)
+		return nil, 0, downloadURL, err
 	}
 
 	getFileReaderReq := gitserver.GetRepoInfoByPathReq{
@@ -1492,11 +1504,11 @@ func (c *repoComponentImpl) DownloadFile(ctx context.Context, req *types.GetFile
 		Path:      req.Path,
 		RepoType:  req.RepoType,
 	}
-	reader, size, err = c.git.GetRepoFileReader(ctx, getFileReaderReq)
+	reader, size, err := c.git.GetRepoFileReader(ctx, getFileReaderReq)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("failed to download git %s repository file, error: %w", req.RepoType, err)
 	}
-	return reader, size, downloadUrl, nil
+	return reader, size, "", nil
 }
 
 func (c *repoComponentImpl) Branches(ctx context.Context, req *types.GetBranchesReq) ([]types.Branch, error) {
@@ -1954,7 +1966,6 @@ func isRepositoryContentNotFound(err error) bool {
 
 // SDKDownloadFile authorizes and prepares a download, recording it when req.CountDownload is true.
 func (c *repoComponentImpl) SDKDownloadFile(ctx context.Context, req *types.GetFileReq, userName string) (io.ReadCloser, int64, string, error) {
-	var downloadUrl string
 	repo, err := c.repoStore.FindByPath(ctx, req.RepoType, req.Namespace, req.Name)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("failed to find repo, error: %w", err)
@@ -1991,25 +2002,8 @@ func (c *repoComponentImpl) SDKDownloadFile(ctx context.Context, req *types.GetF
 			return nil, 0, "", err
 		}
 		objectKey := common.BuildLfsPath(repo.ID, file.LfsSHA256, repo.Migrated)
-		reqParams := make(url.Values)
-		if req.SaveAs != "" {
-			// allow rename when download through content-disposition header
-			reqParams.Set("response-content-disposition", fmt.Sprintf("attachment;filename=%s", req.SaveAs))
-		}
-		if repo.XnetEnabled {
-			signedUrl, err := c.xnetClient.PresignedGetObject(ctx, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				return nil, 0, downloadUrl, err
-			}
-			downloadUrl = signedUrl.String()
-		} else {
-			signedUrl, err := c.s3Client.PresignedGetObject(ctx, c.lfsBucket, objectKey, types.OssFileExpire, reqParams)
-			if err != nil {
-				return nil, 0, downloadUrl, err
-			}
-			downloadUrl = signedUrl.String()
-		}
-		return nil, 0, downloadUrl, nil
+		downloadURL, err := c.lfsDownloadURL(ctx, req, repo, objectKey)
+		return nil, 0, downloadURL, err
 	}
 	getFileReaderReq := gitserver.GetRepoInfoByPathReq{
 		Namespace: req.Namespace,
@@ -2022,11 +2016,11 @@ func (c *repoComponentImpl) SDKDownloadFile(ctx context.Context, req *types.GetF
 	reader, size, err := c.git.GetRepoFileReader(ctx, getFileReaderReq)
 	if err != nil {
 		if err.Error() == ErrNotFoundMessage {
-			return nil, 0, downloadUrl, errorx.ErrNotFound
+			return nil, 0, "", errorx.ErrNotFound
 		}
 		return nil, 0, "", fmt.Errorf("failed to download git %s repository file, error: %w", req.RepoType, err)
 	}
-	return reader, size, downloadUrl, nil
+	return reader, size, "", nil
 }
 
 func (c *repoComponentImpl) InternalDownloadFile(ctx context.Context, req *types.GetFileReq) (io.ReadCloser, int64, string, error) {
@@ -2051,12 +2045,7 @@ func (c *repoComponentImpl) InternalDownloadFile(ctx context.Context, req *types
 			return nil, 0, "", err
 		}
 		objectKey := common.BuildLfsPath(repo.ID, file.LfsSHA256, repo.Migrated)
-		reqParams := make(url.Values)
-		if req.SaveAs != "" {
-			// allow rename when download through content-disposition header
-			reqParams.Set("response-content-disposition", fmt.Sprintf("attachment;filename=%s", req.SaveAs))
-		}
-		signedUrl, err := c.s3Client.PresignedGetObject(ctx, c.lfsBucket, objectKey, types.OssFileExpire, reqParams)
+		signedUrl, err := c.s3Client.PresignedGetObject(ctx, c.lfsBucket, objectKey, types.OssFileExpire, downloadParams(req.SaveAs))
 		if err != nil {
 			if err.Error() == ErrNotFoundMessage || err.Error() == ErrGetContentsOrList {
 				return nil, 0, downloadUrl, errorx.ErrNotFound

@@ -244,6 +244,15 @@ func (h *GitHTTPHandler) LfsBatch(ctx *gin.Context) {
 	ctx.PureJSON(http.StatusOK, objectResponse)
 }
 
+// HF routes carry the repository in path parameters instead of GitHTTPParamMiddleware.
+func hfLFSRepository(ctx *gin.Context) (string, string, types.RepositoryType) {
+	repoType := common.RepoTypeFromContext(ctx)
+	if repoType == types.UnknownRepo {
+		repoType = types.ModelRepo
+	}
+	return ctx.Param("namespace"), strings.TrimSuffix(ctx.Param("name"), ".git"), repoType
+}
+
 func (h *GitHTTPHandler) LfsBatchHF(ctx *gin.Context) {
 	var batchRequest types.BatchRequest
 	if err := ctx.ShouldBindJSON(&batchRequest); err != nil {
@@ -254,14 +263,7 @@ func (h *GitHTTPHandler) LfsBatchHF(ctx *gin.Context) {
 
 	batchRequest.CurrentUser = httpbase.GetCurrentUser(ctx)
 	batchRequest.Authorization = ctx.Request.Header.Get("Authorization")
-	batchRequest.Namespace = ctx.Param("namespace")
-	batchRequest.Name = ctx.Param("name")
-	batchRequest.Name = strings.ReplaceAll(batchRequest.Name, ".git", "")
-
-	batchRequest.RepoType = common.RepoTypeFromContext(ctx)
-	if batchRequest.RepoType == "" {
-		batchRequest.RepoType = types.ModelRepo
-	}
+	batchRequest.Namespace, batchRequest.Name, batchRequest.RepoType = hfLFSRepository(ctx)
 
 	objectResponse, err := h.gitHttp.LFSBatch(ctx.Request.Context(), batchRequest)
 	if err != nil {
@@ -321,18 +323,23 @@ func (h *GitHTTPHandler) LfsUpload(ctx *gin.Context) {
 }
 
 func (h *GitHTTPHandler) LfsDownload(ctx *gin.Context) {
-	var err error
 	var downloadRequest types.DownloadRequest
 	downloadRequest.Oid = ctx.Param("oid")
-	downloadRequest.Size, err = strconv.ParseInt(ctx.Param("size"), 10, 64)
-	if err != nil {
-		slog.ErrorContext(ctx.Request.Context(), "Invalid lfs file size", slog.String("size", ctx.Param("size")))
-		httpbase.BadRequest(ctx, fmt.Sprintf("Invalid lfs file size: %s", ctx.Param("size")))
-		return
+	// The GET route has only :oid. Size, when supplied, is used for analytics.
+	if size := ctx.Param("size"); size != "" {
+		n, err := strconv.ParseInt(size, 10, 64)
+		if err != nil {
+			httpbase.BadRequest(ctx, fmt.Sprintf("Invalid lfs file size: %s", size))
+			return
+		}
+		downloadRequest.Size = n
 	}
 	downloadRequest.Namespace = ctx.GetString("namespace")
 	downloadRequest.Name = ctx.GetString("name")
 	downloadRequest.RepoType = types.RepositoryType(ctx.GetString("repo_type"))
+	if downloadRequest.RepoType == types.UnknownRepo {
+		downloadRequest.Namespace, downloadRequest.Name, downloadRequest.RepoType = hfLFSRepository(ctx)
+	}
 	downloadRequest.CurrentUser = httpbase.GetCurrentUser(ctx)
 	downloadRequest.SaveAs = ctx.Query("save_as")
 

@@ -183,8 +183,10 @@ type Config struct {
 		Endpoint        string `env:"STARHUB_SERVER_S3_ENDPOINT" default:"localhost:9000"`
 		//for better performance of LFS downloading from s3. (can ignore if S3.Endpoint is alreay an internal domain or ip address)
 		InternalEndpoint string `env:"STARHUB_SERVER_S3_INTERNAL_ENDPOINT"`
-		Bucket           string `env:"STARHUB_SERVER_S3_BUCKET" default:"opencsg-test"`
-		EnableSSL        bool   `env:"STARHUB_SERVER_S3_ENABLE_SSL" default:"false"`
+		// Optional HTTPS endpoint for signing external model downloads only.
+		PublicDownloadEndpoint string `env:"STARHUB_SERVER_S3_PUBLIC_DOWNLOAD_ENDPOINT"`
+		Bucket                 string `env:"STARHUB_SERVER_S3_BUCKET" default:"opencsg-test"`
+		EnableSSL              bool   `env:"STARHUB_SERVER_S3_ENABLE_SSL" default:"false"`
 		// BucketLookup type, can be "auto" "dns" or "path"
 		BucketLookup string `env:"STARHUB_SERVER_S3_BUCKET_LOOKUP" default:"auto"`
 		PublicBucket string `env:"STARHUB_SERVER_S3_PUBLIC_BUCKET" default:"opencsg-public-resource"`

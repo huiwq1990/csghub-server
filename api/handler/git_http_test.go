@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	mockcomponent "opencsg.com/csghub-server/_mocks/opencsg.com/csghub-server/component"
+	"opencsg.com/csghub-server/api/middleware"
 	"opencsg.com/csghub-server/builder/store/database"
 	"opencsg.com/csghub-server/builder/testutil"
 	"opencsg.com/csghub-server/common/errorx"
@@ -257,6 +260,34 @@ func TestGitHTTPHandler_LfsUpload(t *testing.T) {
 	require.Equal(t, 200, tester.Response().Code)
 	headers := tester.Response().Header()
 	require.Equal(t, types.LfsMediaType, headers.Get("Content-Type"))
+}
+
+func TestGitHTTPHandler_LfsDownloadRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		repoType types.RepositoryType
+	}{
+		{"/models/ns/n.git/info/lfs/oid", types.ModelRepo},
+		{"/hf/ns/n.git/info/lfs/oid", types.ModelRepo},
+		{"/hf/datasets/ns/n.git/info/lfs/oid", types.DatasetRepo},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			tester := NewGitHTTPTester(t)
+			router := gin.New()
+			router.GET("/:repo_type/:namespace/:name/info/lfs/:oid", middleware.GitHTTPParamMiddleware(), tester.handler.LfsDownload)
+			router.GET("/hf/:namespace/:name/info/lfs/:oid", tester.handler.LfsDownload)
+			router.GET("/hf/datasets/:namespace/:name/info/lfs/:oid", middleware.RepoType(types.DatasetRepo), tester.handler.LfsDownload)
+			target := &url.URL{Scheme: "https", Host: "oss.example.invalid", Path: "/model"}
+			tester.mocks.gitHttp.EXPECT().LfsDownload(mock.Anything, types.DownloadRequest{
+				Namespace: "ns", Name: "n", RepoType: tc.repoType, Oid: "oid", SaveAs: "model.gguf",
+			}).Return(target, nil).Once()
+
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path+"?save_as=model.gguf", nil))
+			require.Equal(t, http.StatusFound, w.Code)
+			require.Equal(t, target.String(), w.Header().Get("Location"))
+		})
+	}
 }
 
 func TestGitHTTPHandler_LfsDownload(t *testing.T) {
