@@ -42,7 +42,7 @@ type scheduleClient struct {
 	inner temporal.ScheduleClient
 }
 
-func newScheduleClient(inner temporal.ScheduleClient) temporal.ScheduleClient {
+func newScheduleClient(inner temporal.ScheduleClient) *scheduleClient {
 	return &scheduleClient{inner: inner}
 }
 
@@ -51,6 +51,15 @@ func (c *scheduleClient) GetHandle(ctx context.Context, id string) client.Schedu
 }
 
 func (c *scheduleClient) Create(ctx context.Context, options client.ScheduleOptions) (client.ScheduleHandle, error) {
+	handle, err := c.createWithTimeout(ctx, options)
+	if err == nil || err.Error() != types.AlreadyScheduledMessage {
+		return handle, err
+	}
+	return c.backfillExecutionTimeout(ctx, options.ID)
+}
+
+// createWithTimeout lets schedules with custom reconciliation handle an existing ID.
+func (c *scheduleClient) createWithTimeout(ctx context.Context, options client.ScheduleOptions) (client.ScheduleHandle, error) {
 	if action, ok := options.Action.(*client.ScheduleWorkflowAction); ok && action.WorkflowExecutionTimeout == 0 &&
 		(len(options.Spec.CronExpressions) > 0 || len(options.Spec.Intervals) > 0 || len(options.Spec.Calendars) > 0) {
 		timeout, err := scheduleExecutionTimeout(options.Spec)
@@ -64,11 +73,7 @@ func (c *scheduleClient) Create(ctx context.Context, options client.ScheduleOpti
 			action.WorkflowExecutionTimeout = timeout
 		}
 	}
-	handle, err := c.inner.Create(ctx, options)
-	if err == nil || err.Error() != types.AlreadyScheduledMessage {
-		return handle, err
-	}
-	return c.backfillExecutionTimeout(ctx, options.ID)
+	return c.inner.Create(ctx, options)
 }
 
 // backfillExecutionTimeout fills in the execution timeout of a schedule that

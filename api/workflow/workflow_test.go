@@ -158,6 +158,7 @@ func testPendingModelPublicationSchedule(t *testing.T, wantRegistered bool) {
 	temporalClient := mocktemporal.NewMockClient(t)
 	temporalClient.EXPECT().GetScheduleClient().Return(recorder)
 	cfg := &config.Config{}
+	cfg.MultiSync.Enabled = true
 	cfg.CronJob.PublicModelRepoCronExpression = "* * * * *"
 	require.NoError(t, workflow.RegisterCronJobs(cfg, temporalClient))
 	for _, options := range recorder.options {

@@ -16,27 +16,12 @@ import (
 )
 
 func RegisterCronJobs(config *config.Config, temporalClient temporal.Client) error {
-	var err error
 	scheduler := newScheduleClient(temporalClient.GetScheduleClient())
-
-	_, err = scheduler.Create(context.Background(), client.ScheduleOptions{
-		ID: "sync-as-client-schedule",
-		Spec: client.ScheduleSpec{
-			CronExpressions: []string{config.CronJob.SyncAsClientCronExpression},
-		},
-		Overlap: enumspb.SCHEDULE_OVERLAP_POLICY_SKIP,
-		Action: &client.ScheduleWorkflowAction{
-			ID:        "sync-as-client-workflow",
-			TaskQueue: CronJobQueueName,
-			Workflow:  SyncAsClientWorkflow,
-			Args:      []interface{}{},
-		},
-	})
-	if err != nil && err.Error() != types.AlreadyScheduledMessage {
-		return fmt.Errorf("unable to create schedule, error:%w", err)
+	if err := reconcileSyncAsClientSchedule(context.Background(), scheduler, config); err != nil {
+		return err
 	}
 
-	_, err = scheduler.Create(context.Background(), client.ScheduleOptions{
+	_, err := scheduler.Create(context.Background(), client.ScheduleOptions{
 		ID: "calc-recom-score-schedule",
 		Spec: client.ScheduleSpec{
 			CronExpressions: []string{config.CronJob.CalcRecomScoreCronExpression},
